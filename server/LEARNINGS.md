@@ -79,6 +79,34 @@ before assuming the same is safe elsewhere.
 
 ## What Doesn't Work
 
+### 2026-12-05 — `repos.last_polled_at` does not mean "PR list was successfully synced"; it's also bumped by clone-job completion, with zero GitHub auth involved
+
+Debugging "devdigest doesn't see any PRs for a repo" (user-reported, repo
+`mashykaviktor/LuxuryCatalogueApp`): the repo's `last_polled_at` in `GET
+/repos` looked recent (minutes old), which reads as "we just synced and found
+nothing" — but `GET /repos/:id/pulls` returned `[]`. That recent timestamp
+was NOT from `POST /repos/:id/poll` (`modules/polling/routes.ts`) — it came
+from `RepoRepository.updateClonePath` (`modules/repos/repository.ts:72-78`),
+which sets `clonePath` and bumps `lastPolledAt` together purely because a
+background clone job finished, with no GitHub API call at all. The actual
+poll route had never once succeeded: `container.github()` (`platform/
+container.ts:409-416`) lazily builds and caches an `OctokitGitHubClient` from
+the `GITHUB_TOKEN` secret, and that token (a fine-grained PAT last set in
+`server/.env` on Oct 7) had expired — every real poll attempt threw `Bad
+credentials` (401) before reaching the `lastPolledAt` update in `polling/
+routes.ts`, so the column's "freshness" was 100% attributable to the unrelated
+clone-job write. Confirmed by calling `POST /repos/:id/poll` directly (got the
+literal `Bad credentials` error) and by hitting `api.github.com` with the same
+token directly (also 401), then with `gh auth token`'s OAuth token (succeeded,
+listed the real PRs). **Generalizes:** when `last_polled_at` looks fresh but
+`pulls` is empty, don't trust the timestamp as evidence a GitHub call
+happened — check which write path actually touched it, since this table has
+two unrelated writers. Separately, a dead `GITHUB_TOKEN` fails loud (401) at
+the adapter but the polling route has no try/catch around `gh.listPullRequests`
+— the 500 reaches the client as `internal_error`/"Bad credentials" with no
+distinct error code, so a UI not surfacing poll errors prominently will look
+identical to "repo genuinely has no PRs."
+
 ### 2026-08-21 — parallel git worktrees on this repo share ONE Postgres instance; running `pnpm db:migrate` in one worktree silently mutates schema another worktree's `db:generate` will collide with
 
 `.worktrees/devdigest-review` (branch `feat/multi-agent-review`) and `.worktrees/devdigest-ci` (branch `feat/export-to-ci`) are separate git worktrees (root `CLAUDE.md`'s "parallel lab branches"), but all point at the SAME `docker compose` Postgres container as the main checkout — there is one `agent_runs`/`multi_agent_runs`/etc. table set, not one per worktree. Implementing specs/13's Phase A2 in the main checkout, `pnpm db:generate` produced the exact expected add-only migration (`agent_runs.multi_agent_run_id`), but `pnpm db:migrate` failed with `column "multi_agent_run_id" of relation "agent_runs" already exists` — the sibling `devdigest-review` worktree's OWN independently-generated migration (`0023_thick_hellion.sql`, a different file, different hash, same underlying `ALTER TABLE` for the same feature) had already been applied to the shared DB in an earlier session, recording its hash in `drizzle.__drizzle_migrations` under an id this checkout's `_journal.json` never listed. `pnpm db:migrate`'s failure surfaces as a live-DB error, not a git conflict, so `git status` being clean is not evidence the DB matches this checkout.
