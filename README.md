@@ -8,6 +8,22 @@ This repository is my **AI Agentic Engineering capstone project**. It started fr
 
 ---
 
+## Screenshots
+
+**Pull request review with AI-assisted scoring and findings**
+
+![Pull Requests list with review scores, findings, and cost](docs/screenshots/01-pull-requests.png)
+
+**Intent analysis and Blast Radius — repository-aware context, not just a diff**
+
+![PR overview with intent summary and blast radius](docs/screenshots/02-pr-intent-blast-radius.png)
+
+**Multi-agent review — specialized reviewers, independent verdicts and cost per run**
+
+![Multi-agent review timeline with per-agent verdicts](docs/screenshots/03-multi-agent-review.png)
+
+---
+
 ## What DevDigest does
 
 DevDigest explores how AI agents can support software engineers across the development lifecycle rather than simply generating code.
